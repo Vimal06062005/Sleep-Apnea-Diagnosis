@@ -1,0 +1,154 @@
+#define BLYNK_TEMPLATE_ID "TMPL3gWiySh5Q"
+#define BLYNK_TEMPLATE_NAME "SLEEP APNEA"
+#define BLYNK_AUTH_TOKEN "nz3wjuAlTXeiTo8Hx9GtJ8iYVyWe-eiI"
+
+#include <WiFi.h>
+#include <BlynkSimpleEsp32.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+/* WiFi */
+char ssid[] = "iot sleep";
+char pass[] = "123123123";
+
+/* LCD */
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+/* Pins */
+#define HB_SENSOR 34
+#define RESP_SENSOR 35
+#define BUZZER 26
+
+/* GSM */
+HardwareSerial gsm(1);
+#define GSM_TX 17
+#define GSM_RX 16
+
+/* Variables */
+int bpm = 0;
+int respValue = 0;
+
+unsigned long lastBeat = 0;
+int beatCount = 0;
+
+/* Thresholds */
+int minBPM = 60;
+int maxBPM = 120;
+
+int respThreshold = 500;
+
+/* Flags */
+bool hbAlertSent = false;
+bool respAlertSent = false;
+
+/* Send SMS */
+void sendSMS(String message) {
+  gsm.println("AT+CMGF=1");
+  delay(1000);
+  gsm.println("AT+CMGS=\"+919344165632\""); // Your number
+  delay(1000);
+  gsm.print(message);
+  delay(100);
+  gsm.write(26);
+  delay(3000);
+}
+
+/* Setup */
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(HB_SENSOR, INPUT);
+  pinMode(BUZZER, OUTPUT);
+
+  lcd.begin();
+  lcd.backlight();
+
+  /* GSM */
+  gsm.begin(9600, SERIAL_8N1, GSM_RX, GSM_TX);
+
+  /* WiFi + Blynk */
+  Blynk.begin(BLYNK_AUTH_TOKEN, ssid, pass);
+
+  lcd.setCursor(0,0);
+  lcd.print("Sleep Apnea");
+  delay(2000);
+  lcd.clear();
+}
+
+/* Loop */
+void loop() {
+  Blynk.run();
+
+  /* -------- HEART RATE -------- */
+  if (digitalRead(HB_SENSOR) == HIGH) {
+    beatCount++;
+    delay(300); // debounce
+  }
+
+  if (millis() - lastBeat >= 10000) { // 10 sec window
+    bpm = beatCount * 15;
+    beatCount = 0;
+    lastBeat = millis();
+  }
+
+  String hbStatus = "Normal";
+
+if ((bpm > 40 && bpm < minBPM) || bpm > maxBPM) 
+  //if (bpm < minBPM || bpm > maxBPM) 
+  {
+    hbStatus = "Abnormal";
+    digitalWrite(BUZZER, HIGH);
+
+    if (!hbAlertSent) {
+      sendSMS("Alert: Abnormal Heart Rate!");
+      hbAlertSent = true;
+    }
+  } else {
+    hbAlertSent = false;
+  }
+
+  /* -------- RESPIRATORY -------- */
+  respValue = analogRead(RESP_SENSOR);
+
+  String respStatus = "Normal";
+
+  if (respValue > respThreshold) {
+    respStatus = "Abnormal";
+    digitalWrite(BUZZER, HIGH);
+
+    if (!respAlertSent) {
+      sendSMS("Alert: Abnormal Breathing!");
+      respAlertSent = true;
+    }
+  } else {
+    respAlertSent = false;
+  }
+
+  /* Turn OFF buzzer if normal */
+  if (hbStatus == "Normal" && respStatus == "Normal") {
+    digitalWrite(BUZZER, LOW);
+  }
+
+  /* -------- LCD DISPLAY -------- */
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("HB:");
+  lcd.print(bpm);
+  lcd.print(" ");
+  lcd.print(hbStatus);
+
+  lcd.setCursor(0, 1);
+  lcd.print("RSB:");
+  lcd.print(respValue);
+  lcd.print(" ");
+  lcd.print(respStatus);
+
+  /* -------- BLYNK -------- */
+  Blynk.virtualWrite(V0, bpm);
+  Blynk.virtualWrite(V1, hbStatus);
+
+  Blynk.virtualWrite(V2, respValue);
+  Blynk.virtualWrite(V3, respStatus);
+
+  delay(1000);
+}
